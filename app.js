@@ -46,6 +46,7 @@ const EXERCISES = {
 
 let CATALOG = [];
 let BY_SLUG = new Map();
+let EXTRA = new Map(); // foods found in the worldwide database during this session
 let db = load();
 
 /* ---------- storage ---------- */
@@ -767,7 +768,7 @@ function viewFood() {
   </section>
 
   <section class="mt24">
-    <input class="search" id="food-search" type="search" placeholder="Search 80 foods…" value="${esc(q)}" oninput="searchFoods(this.value)" />
+    <input class="search" id="food-search" type="search" placeholder="Search 80 reference foods or millions of products worldwide…" value="${esc(q)}" oninput="searchFoods(this.value)" />
     <div class="pill-row mt16">
       ${cats.map((c) => `<button class="chip ${c === activeCat ? "active" : ""}" onclick="setCat('${esc(c)}')">${esc(c)}</button>`).join("")}
     </div>
@@ -786,7 +787,16 @@ function viewFood() {
     </div>
   </section>
 
-  <p class="tiny muted mt24 center">Reference averages per 100 g/100 ml from USDA &amp; IFCT-style tables. Actual values vary with recipe, brand and portion.</p>`;
+  <section class="card card-pad mt16" id="worldwide-section" style="display:none">
+    <div class="row between wrap-gap">
+      <h2 class="h2">Worldwide foods</h2>
+      <p class="tiny muted">Open Food Facts</p>
+    </div>
+    <div class="food-list mt16" id="worldwide-list" style="grid-template-columns:1fr"></div>
+    <p class="tiny muted mt12" id="worldwide-note"></p>
+  </section>
+
+  <p class="tiny muted mt24 center">Reference averages per 100 g/100 ml from USDA &amp; IFCT-style tables; worldwide results come from Open Food Facts contributors. Actual values vary with recipe, brand and portion.</p>`;
 }
 
 function foodCard(f) {
@@ -993,34 +1003,42 @@ function chatBubble(m) {
 function viewScan() {
   return `
   <section class="mt16">
-    <p class="eyebrow">AI food scanner</p>
+    <p class="eyebrow">Food scanner</p>
     <h1 class="h1 mt8">Scan your meal</h1>
-    <p class="muted mt8">Point your camera at your plate, confirm what it found, and log estimated nutrition in seconds. Always review before saving.</p>
+    <p class="muted mt8">Choose a photo and the food-recognition model runs right here in your browser — nothing is uploaded. Review the suggestion, then pick the exact food to log.</p>
   </section>
 
   <section class="grid g2 mt24">
     <div class="card card-pad">
       <h2 class="h2">Photo</h2>
-      <p class="small muted">Choose a photo from your device</p>
+      <p class="small muted">Take or choose a photo from your device</p>
       <div class="photo-drop mt16" id="photo-drop">
         <p class="h3">📷 No photo selected</p>
-        <p class="small mt8">JPG, PNG or HEIC</p>
+        <p class="small mt8">JPG, PNG or WebP · stays on this device</p>
         <input class="mt16" type="file" accept="image/*" onchange="previewPhoto(this)" />
       </div>
-      <div class="honest mt16">Photo recognition needs a vision model on a server. This static version can't analyse images, so it won't invent an identification. Choose the food yourself below — you can still log it in seconds.</div>
+      <div class="mt16" id="scan-actions" style="display:none">
+        <button class="btn btn-primary btn-block" id="scan-run" onclick="recognisePhoto()">Recognise food</button>
+        <p class="tiny muted mt8" id="scan-status"></p>
+      </div>
+      <div class="mt16" id="scan-results"></div>
     </div>
 
     <div class="card card-pad">
-      <h2 class="h2">Identify food manually</h2>
-      <p class="small muted">Pick what's on the plate</p>
-      <input class="search mt12" type="search" placeholder="Search foods…" oninput="scanSearch(this.value)" />
-      <div class="food-list mt12" id="scan-list" style="grid-template-columns:1fr;max-height:430px;overflow:auto">
+      <h2 class="h2">Or search any food</h2>
+      <p class="small muted">80 reference foods plus the Open Food Facts product database.</p>
+      <input class="search mt12" type="search" placeholder="Search foods and products worldwide…" oninput="scanSearch(this.value)" />
+      <div class="food-list mt12" id="scan-list" style="grid-template-columns:1fr;max-height:300px;overflow:auto">
         ${CATALOG.slice(0, 8).map((f) => foodCard(f)).join("")}
+      </div>
+      <div class="mt12" id="scan-worldwide" style="display:none">
+        <p class="tiny muted" id="scan-worldwide-note"></p>
+        <div class="food-list mt8" id="scan-worldwide-list" style="grid-template-columns:1fr;max-height:300px;overflow:auto"></div>
       </div>
     </div>
   </section>
 
-  <p class="tiny muted mt24 center">Estimates are approximate. Camera-based identification is a convenience, not a measurement, and should always be reviewed.</p>`;
+  <p class="tiny muted mt24 center">The on-device model recognises 101 common dishes and cannot measure portions or ingredients. Its suggestions are a starting point you always review and correct — not a measurement or medical advice.</p>`;
 }
 
 function viewWater() {
@@ -1246,26 +1264,168 @@ function openFoodPicker(meal, date) {
   pendingMeal = meal;
   pendingDate = date;
   openSheet("Add to " + MEAL_LABEL[meal], `
-    <input class="search" id="picker-search" type="search" placeholder="Search foods…" oninput="pickerSearch(this.value)" />
-    <div class="food-list mt16" id="picker-list" style="grid-template-columns:1fr;max-height:50vh;overflow:auto">
+    <input class="search" id="picker-search" type="search" placeholder="Search foods and products worldwide…" oninput="pickerSearch(this.value)" />
+    <div class="food-list mt16" id="picker-list" style="grid-template-columns:1fr;max-height:40vh;overflow:auto">
       ${CATALOG.slice(0, 10).map((f) => foodCard(f)).join("")}
+    </div>
+    <div class="mt16" id="picker-worldwide" style="display:none">
+      <p class="tiny muted" id="picker-worldwide-note"></p>
+      <div class="food-list mt8" id="picker-worldwide-list" style="grid-template-columns:1fr;max-height:40vh;overflow:auto"></div>
     </div>`);
 }
 
 function pickerSearch(value) {
   const needle = value.toLowerCase();
   const list = CATALOG.filter((f) => f.name.toLowerCase().includes(needle)).slice(0, 20);
-  $("#picker-list").innerHTML = list.length ? list.map((f) => foodCard(f)).join("") : `<p class="small muted">No foods match that search.</p>`;
+  $("#picker-list").innerHTML = list.length ? list.map((f) => foodCard(f)).join("") : `<p class="small muted">No reference foods match that search.</p>`;
+  debounceWorldwide(value, { list: "picker-worldwide-list", section: "picker-worldwide", note: "picker-worldwide-note" });
 }
 
 function scanSearch(value) {
   const needle = value.toLowerCase();
   const list = CATALOG.filter((f) => f.name.toLowerCase().includes(needle)).slice(0, 20);
-  $("#scan-list").innerHTML = list.length ? list.map((f) => foodCard(f)).join("") : `<p class="small muted">No foods match that search.</p>`;
+  $("#scan-list").innerHTML = list.length ? list.map((f) => foodCard(f)).join("") : `<p class="small muted">No reference foods match that search.</p>`;
+  debounceWorldwide(value, { list: "scan-worldwide-list", section: "scan-worldwide", note: "scan-worldwide-note" });
+}
+
+/* ---------- worldwide food database (Open Food Facts, no key needed) ---------- */
+
+const OFF_ENDPOINT = "https://search.openfoodfacts.org/search";
+const OFF_FIELDS = "code,product_name,brands,quantity,serving_size,nutriments,image_front_small_url,allergens_tags";
+const WORLD_CACHE = new Map();
+const worldTimers = new Map();
+const worldSeq = new Map();
+
+function lookupFood(slug) {
+  return BY_SLUG.get(slug) || EXTRA.get(slug) || null;
+}
+
+function offNumber(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+function offServing(text) {
+  const m = String(text || "").match(/([\d.]+)\s*(g|gram|grams|ml|millilitre|milliliter|cl)/i);
+  if (!m) return null;
+  let grams = Number(m[1]);
+  if (!(grams >= 5 && grams <= 2000)) return null;
+  if (/^cl$/i.test(m[2])) grams *= 10;
+  const ml = /ml|liter/i.test(m[2]);
+  return { label: `${Math.round(grams)} ${ml ? "ml" : "g"}`, grams: Math.round(grams) };
+}
+
+function offToFood(hit) {
+  const name = String(hit.product_name || "").trim();
+  const code = String(hit.code || "").replace(/\D/g, "");
+  if (!name || !code) return null;
+  const n = hit.nutriments || {};
+  let kcal = offNumber(n["energy-kcal_100g"]);
+  if (!kcal) {
+    const kj = offNumber(n["energy-kj_100g"]) || offNumber(n.energy_100g);
+    if (kj) kcal = kj / 4.184;
+  }
+  if (!kcal || kcal > 950) return null; // skip incomplete or nonsense rows
+  const brands = (Array.isArray(hit.brands) ? hit.brands : String(hit.brands || "").split(","))
+    .map((b) => String(b).trim().replace(/^[a-z]{2}:/, ""))
+    .filter(Boolean);
+  const brand = brands[0] || "";
+  const serving = offServing(hit.serving_size);
+  const salt = offNumber(n.salt_100g) || offNumber(n.sodium_100g) * 2.5;
+  return {
+    slug: "off-" + code,
+    name: brand ? `${name} — ${brand}` : name,
+    category: "Packaged food",
+    emoji: "🏷️",
+    description: ["Open Food Facts product", hit.quantity, brand].filter(Boolean).join(" · "),
+    dietClass: "brand product",
+    tags: ["worldwide"],
+    per100: {
+      calories: Math.round(kcal),
+      protein: offNumber(n.proteins_100g),
+      carbohydrates: offNumber(n.carbohydrates_100g),
+      fat: offNumber(n.fat_100g),
+      saturatedFat: offNumber(n["saturated-fat_100g"]),
+      fiber: offNumber(n.fiber_100g),
+      sugar: offNumber(n.sugars_100g),
+      sodium: Math.round(salt * 400),
+    },
+    micros: {},
+    servings: serving && serving.grams !== 100 ? [serving, { label: "100 g", grams: 100 }] : [{ label: "100 g", grams: 100 }],
+    allergens: (hit.allergens_tags || []).map((a) => String(a).replace(/^[a-z]{2}:/, "")).slice(0, 5),
+    notes: "",
+    source: "Open Food Facts",
+    remote: true,
+  };
+}
+
+async function searchWorldwide(query) {
+  const q = String(query || "").trim();
+  if (q.length < 2) return [];
+  const key = q.toLowerCase();
+  if (WORLD_CACHE.has(key)) return WORLD_CACHE.get(key);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const url = `${OFF_ENDPOINT}?q=${encodeURIComponent(q)}&page_size=24&fields=${OFF_FIELDS}`;
+    const res = await fetch(url, { signal: ctrl.signal });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    const seen = new Set();
+    const foods = [];
+    for (const hit of data.hits || []) {
+      const food = offToFood(hit);
+      if (!food || seen.has(food.slug)) continue;
+      seen.add(food.slug);
+      foods.push(food);
+    }
+    WORLD_CACHE.set(key, foods);
+    return foods;
+  } catch {
+    return null; // null = the request failed; [] = nothing matched
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function debounceWorldwide(query, ids) {
+  const key = ids.list;
+  clearTimeout(worldTimers.get(key));
+  worldTimers.set(key, setTimeout(() => runWorldwide(query, ids), 350));
+}
+
+async function runWorldwide(query, ids) {
+  const list = document.getElementById(ids.list);
+  const section = document.getElementById(ids.section);
+  const note = document.getElementById(ids.note);
+  if (!list || !section) return;
+  const q = String(query || "").trim();
+  if (q.length < 2) {
+    section.style.display = "none";
+    list.innerHTML = "";
+    if (note) note.textContent = "";
+    return;
+  }
+  const seq = (worldSeq.get(ids.list) || 0) + 1;
+  worldSeq.set(ids.list, seq);
+  section.style.display = "";
+  list.innerHTML = `<p class="small muted">Searching Open Food Facts for “${esc(q)}”…</p>`;
+  if (note) note.textContent = "";
+  const foods = await searchWorldwide(q);
+  if (worldSeq.get(ids.list) !== seq || !document.getElementById(ids.list)) return;
+  if (foods === null) {
+    list.innerHTML = `<p class="small muted">Couldn't reach Open Food Facts just now. Check your connection and try again — the reference foods above still work offline.</p>`;
+    return;
+  }
+  foods.forEach((f) => EXTRA.set(f.slug, f));
+  list.innerHTML = foods.length
+    ? foods.map(foodCard).join("")
+    : `<p class="small muted">No packaged products matched “${esc(q)}”. Try a shorter word or the brand name.</p>`;
+  if (note) note.textContent = foods.length ? `${foods.length} product${foods.length === 1 ? "" : "s"} from Open Food Facts. Values are per 100 g/100 ml as entered by contributors — check the label.` : "";
 }
 
 function openFood(slug) {
-  const food = BY_SLUG.get(slug);
+  const food = lookupFood(slug);
   if (!food) return;
   const rating = foodRating(food);
   const defaultServing = food.servings[0] || { label: "100 g", grams: 100 };
@@ -1329,7 +1489,7 @@ function previewText(food, grams, qty) {
 }
 
 function updatePreview(slug) {
-  const food = BY_SLUG.get(slug);
+  const food = lookupFood(slug);
   const grams = num($("#add-grams").value, 100);
   const qty = num($("#add-qty").value, 1);
   $("#add-preview").innerHTML = previewText(food, grams, qty);
@@ -1341,7 +1501,8 @@ function setServing(btn, grams) {
 }
 
 function confirmAdd(slug) {
-  const food = BY_SLUG.get(slug);
+  const food = lookupFood(slug);
+  if (!food) return;
   const grams = clamp(num($("#add-grams").value, 100), 1, 2000);
   const qty = clamp(num($("#add-qty").value, 1), 0.1, 20);
   const meal = $("#add-meal").value;
@@ -1604,14 +1765,133 @@ function answerQuestion(question) {
 
 /* ---------- photo preview ---------- */
 
+let scanPhotoFile = null;
+let scanPipePromise = null;
+
+const SCAN_MODEL = "onnx-community/swin-finetuned-food101-ONNX";
+const SCAN_CATALOG_MATCH = {
+  pizza: "pizza",
+  french_fries: "french-fries",
+  omelette: "omelette",
+  sushi: "sushi",
+  ice_cream: "ice-cream",
+};
+
 function previewPhoto(input) {
   const file = input.files && input.files[0];
   if (!file) return;
+  scanPhotoFile = file;
   const reader = new FileReader();
   reader.onload = () => {
-    $("#photo-drop").innerHTML = `<img src="${reader.result}" alt="Selected meal photo" /><p class="small mt12">Photo selected. Automatic identification needs a vision model, so choose the food on the right.</p><input class="mt12" type="file" accept="image/*" onchange="previewPhoto(this)" />`;
+    $("#photo-drop").innerHTML = `<img src="${reader.result}" alt="Selected meal photo" /><p class="small mt12">${esc(file.name || "Photo selected")} · stays on this device</p><input class="mt12" type="file" accept="image/*" onchange="previewPhoto(this)" />`;
+    const actions = $("#scan-actions");
+    if (actions) actions.style.display = "";
+    const results = $("#scan-results");
+    if (results) results.innerHTML = "";
+    const status = $("#scan-status");
+    if (status) status.textContent = "";
   };
   reader.readAsDataURL(file);
+}
+
+function cleanLabel(label) {
+  return String(label || "")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^./, (c) => c.toUpperCase());
+}
+
+async function loadScanModel(status) {
+  if (!scanPipePromise) {
+    scanPipePromise = (async () => {
+      const mod = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6");
+      mod.env.allowLocalModels = false;
+      mod.env.useBrowserCache = true;
+      const pipe = await mod.pipeline("image-classification", SCAN_MODEL, {
+        dtype: "q8",
+        progress_callback: (p) => {
+          if (!status) return;
+          if (p && p.status === "progress" && Number.isFinite(p.progress)) {
+            status.textContent = `Downloading the recognition model (${p.file || "model"}) — ${Math.round(p.progress)}%. One-time download, cached after that.`;
+          } else if (p && p.status === "ready") {
+            status.textContent = "Model ready. Analysing your photo…";
+          }
+        },
+      });
+      return { mod, pipe };
+    })();
+    scanPipePromise.catch(() => { scanPipePromise = null; });
+  }
+  return scanPipePromise;
+}
+
+async function recognisePhoto() {
+  const btn = $("#scan-run");
+  const status = $("#scan-status");
+  const box = $("#scan-results");
+  if (!scanPhotoFile || !box) return;
+  if (btn) btn.disabled = true;
+  box.innerHTML = "";
+  try {
+    if (status) status.textContent = "Loading the recognition model…";
+    const { mod, pipe } = await loadScanModel(status);
+    if (status) status.textContent = "Analysing your photo…";
+    const image = await mod.RawImage.fromBlob(scanPhotoFile);
+    const predictions = await pipe(image, { top_k: 5 });
+    showScanResults(Array.isArray(predictions) ? predictions : [predictions]);
+    if (status) status.textContent = "Pick the closest match to see nutrition, then log the portion you actually ate.";
+  } catch (err) {
+    if (status) status.textContent = "";
+    box.innerHTML = `<div class="honest">Recognition couldn't run here: ${esc(String((err && err.message) || err)).slice(0, 220)}. Check your connection, or search for the food on the right.</div>`;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function showScanResults(predictions) {
+  const box = $("#scan-results");
+  if (!box) return;
+  if (!predictions.length) {
+    box.innerHTML = `<div class="honest">No food recognised in that photo. Try a closer, well-lit shot of the plate — or search for the food on the right.</div>`;
+    return;
+  }
+  box.innerHTML = `<p class="small"><strong>What it might be</strong></p>
+    <div class="food-list mt12" style="grid-template-columns:1fr">
+      ${predictions.map((p, i) => {
+        const label = String(p.label || "");
+        const matchSlug = SCAN_CATALOG_MATCH[label];
+        const match = matchSlug ? BY_SLUG.get(matchSlug) : null;
+        const action = match ? `openFood('${match.slug}')` : `scanLookup('${esc(label)}')`;
+        return `<button class="food-card" onclick="${action}">
+          <span class="food-emoji">${match ? match.emoji : "🍽️"}</span>
+          <span style="flex:1;min-width:0;text-align:left">
+            <span class="food-name">${esc(cleanLabel(label))}</span>
+            <span class="food-meta" style="display:block">${match ? `Closest reference food · ${esc(match.name)}` : "Tap to find nutrition"}</span>
+          </span>
+          <span style="text-align:right;flex:0 0 auto"><strong>${Number(p.score || 0) * 100 >= 1 ? Math.round(Number(p.score) * 100) + "%" : (Number(p.score || 0) * 100).toFixed(1) + "%"}</strong>${i === 0 ? `<span class="tiny muted" style="display:block">top match</span>` : ""}</span>
+        </button>`;
+      }).join("")}
+    </div>
+    <div class="mt16" id="scan-match"></div>`;
+}
+
+function scanLookup(term) {
+  const box = $("#scan-match");
+  if (!box) return;
+  const needle = String(term || "").toLowerCase();
+  const words = needle.split(" ").filter((w) => w.length >= 4);
+  const local = CATALOG.filter((f) => {
+    const hay = `${f.name} ${f.description} ${f.tags.join(" ")}`.toLowerCase();
+    return hay.includes(needle) || words.some((w) => hay.includes(w));
+  }).slice(0, 4);
+  box.innerHTML = `<p class="small"><strong>Nutrition for “${esc(cleanLabel(term))}”</strong></p>
+    ${local.length ? `<p class="tiny muted mt12">Reference foods</p><div class="food-list mt8" style="grid-template-columns:1fr">${local.map(foodCard).join("")}</div>` : ""}
+    <div class="mt12" id="scan-match-world" style="display:none">
+      <p class="tiny muted" id="scan-match-note"></p>
+      <div class="food-list mt8" id="scan-match-list" style="grid-template-columns:1fr;max-height:320px;overflow:auto"></div>
+    </div>`;
+  debounceWorldwide(cleanLabel(term), { list: "scan-match-list", section: "scan-match-world", note: "scan-match-note" });
 }
 
 /* ---------- routing ---------- */
@@ -1631,7 +1911,8 @@ function searchFoods(value) {
   let list = CATALOG.filter((f) => (queryGet("cat") && queryGet("cat") !== "All" ? f.category === queryGet("cat") : true));
   if (needle) list = list.filter((f) => `${f.name} ${f.description} ${f.category} ${f.tags.join(" ")}`.toLowerCase().includes(needle));
   $("#food-count").textContent = list.length;
-  $("#food-list").innerHTML = list.length ? list.map(foodCard).join("") : `<p class="small muted">No foods match that search.</p>`;
+  $("#food-list").innerHTML = list.length ? list.map(foodCard).join("") : `<p class="small muted">No reference foods match that search${needle ? " — worldwide products are searched below" : ""}.</p>`;
+  debounceWorldwide(value, { list: "worldwide-list", section: "worldwide-section", note: "worldwide-note" });
 }
 
 function setCat(cat) {
@@ -1669,6 +1950,7 @@ function route() {
   });
   $("#avatar").textContent = (db.profile.name || "Y").trim().charAt(0).toUpperCase() || "Y";
   document.title = `Nourish — ${path === "dashboard" ? "Home" : path.charAt(0).toUpperCase() + path.slice(1)}`;
+  if (path === "food" && queryGet("q")) searchFoods(queryGet("q"));
   window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
 }
 
@@ -1689,7 +1971,8 @@ document.addEventListener("keydown", (e) => {
 
 /* expose handlers used in inline HTML */
 Object.assign(window, {
-  openFood, closeSheet, openFoodPicker, pickerSearch, scanSearch, setServing, updatePreview,
+  openFood, closeSheet, openFoodPicker, pickerSearch, scanSearch, scanLookup, setServing, updatePreview,
+  recognisePhoto,
   confirmAdd, quickWater, customWater, removeLastWater, saveWaterGoal, saveSleep, resetSleep,
   deleteSleep, addExercise, deleteExercise, deleteFood, savePlan, deletePlan, saveProfile,
   exportData, resetAll, sendChat, askSuggestion, clearChat, previewPhoto, searchFoods, setCat, setSort,
