@@ -1,0 +1,10 @@
+# This project is a plain static site (index.html, app.js, styles.css, foods.json).
+# There is no package.json and nothing to compile, so the files are published as-is.
+# These settings override the Next.js defaults configured in the Netlify UI.
+[build]
+  command = "echo 'Static site: no build step required'"
+  publish = "."
+
+[build.environment]
+  # The Next.js runtime plugin was attached in the UI, but this is not a Next.js app.
+  NETLIFY_NEXT_PLUGIN_SKIP = "true"
