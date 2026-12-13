@@ -9,6 +9,7 @@ const SESSION_KEY = "nourish.session.v1";
 const DATA_PREFIX = "nourish.data.";
 const LEGACY_KEY = "nourish.static.v1"; // the old built-in profile; deleted on load
 const MIN_PASSWORD = 8;
+const GOOGLE_CLIENT_ID = (document.querySelector('meta[name="google-signin-client_id"]')?.content || "").trim();
 
 const MEALS = [
   ["breakfast", "Breakfast", "🌅"],
@@ -209,6 +210,11 @@ function renderAuth(mode) {
       <p class="muted mt8">${signup
         ? "Your account keeps your own diary, targets and favourites separate from other people who use this browser."
         : "Sign in to open your own diary, targets and favourites."}</p>
+      <div class="auth-google mt16">
+        <div id="google-button"></div>
+        <p class="tiny muted mt8" id="google-note" hidden></p>
+      </div>
+      <div class="auth-or" id="auth-or"><span>or use email and password</span></div>
       <form class="mt16" onsubmit="${signup ? "signUp" : "signIn"}(event)" novalidate>
         ${signup ? `<label class="field" for="auth-name">Name</label>
         <input id="auth-name" autocomplete="name" maxlength="60" />` : ""}
@@ -233,6 +239,134 @@ function renderAuth(mode) {
   window.scrollTo({ top: 0 });
   const first = signup ? $("#auth-name") : $("#auth-email");
   if (first) first.focus();
+  initGoogleButton();
+}
+
+/* ---------- Continue with Google ---------- */
+
+let googleScriptPromise = null;
+
+function loadGoogleScript() {
+  if (window.google && google.accounts && google.accounts.id) return Promise.resolve();
+  if (!googleScriptPromise) {
+    googleScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.defer = true;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("Google script did not load"));
+      document.head.appendChild(script);
+    });
+    googleScriptPromise.catch(() => {
+      googleScriptPromise = null;
+    });
+  }
+  return googleScriptPromise;
+}
+
+function googleNotReady(text) {
+  const note = document.getElementById("google-note");
+  if (note) {
+    note.hidden = false;
+    note.textContent = text;
+  }
+  const divider = document.getElementById("auth-or");
+  if (divider) divider.hidden = true;
+}
+
+async function initGoogleButton() {
+  const holder = document.getElementById("google-button");
+  if (!holder) return;
+  if (!GOOGLE_CLIENT_ID || /YOUR_CLIENT_ID/i.test(GOOGLE_CLIENT_ID)) {
+    googleNotReady("Google sign-in is not set up on this site yet. Use email and password below.");
+    return;
+  }
+  try {
+    await loadGoogleScript();
+    if (!document.getElementById("google-button")) return; // the screen changed while loading
+    google.accounts.id.initialize({
+      client_id: GOOGLE_CLIENT_ID,
+      callback: handleGoogleCredential,
+      auto_select: false,
+      ux_mode: "popup",
+    });
+    const width = Math.max(200, Math.min(360, Math.round(holder.getBoundingClientRect().width) || 320));
+    google.accounts.id.renderButton(holder, {
+      type: "standard",
+      theme: "outline",
+      size: "large",
+      text: "continue_with",
+      shape: "rectangular",
+      logo_alignment: "left",
+      width,
+    });
+  } catch {
+    googleNotReady("Google sign-in could not load. Check your connection, or use email and password.");
+  }
+}
+
+// The ID token is read here to learn which Google account just signed in.
+// The site has no server, so the signature is not checked; only the browser uses it.
+function decodeJwtPayload(token) {
+  try {
+    const part = String(token || "").split(".")[1];
+    if (!part) return null;
+    const b64 = part.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(part.length / 4) * 4, "=");
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
+function handleGoogleCredential(response) {
+  const payload = decodeJwtPayload(response && response.credential);
+  if (!payload || !payload.sub || !payload.email) {
+    return authMessage("Google did not return an email address. Try another account.");
+  }
+  if (payload.aud && GOOGLE_CLIENT_ID && payload.aud !== GOOGLE_CLIENT_ID) {
+    return authMessage("That Google login was not issued for this site. Ask the site owner to check the client ID.");
+  }
+  const email = String(payload.email).toLowerCase();
+  const name = String(payload.name || email.split("@")[0]).slice(0, 60);
+  const accounts = readAccounts();
+  let account = accounts.find((a) => a.googleSub === payload.sub) || accounts.find((a) => a.email === email);
+  if (account) {
+    if (!account.googleSub) {
+      account.googleSub = payload.sub;
+      account.googleLinkedAt = new Date().toISOString();
+      writeAccounts(accounts);
+    }
+    localStorage.setItem(SESSION_KEY, account.id);
+    db = load(account.id);
+    document.body.classList.remove("auth-mode");
+    if (!location.hash) location.hash = "#/dashboard";
+    route();
+    toast(`Welcome back, ${account.name}`);
+    return;
+  }
+  account = {
+    id: uid(),
+    name,
+    email,
+    googleSub: payload.sub,
+    createdAt: new Date().toISOString(),
+  };
+  accounts.push(account);
+  try {
+    writeAccounts(accounts);
+  } catch {
+    return authMessage("This browser could not save the account. Check that storage is allowed.");
+  }
+  localStorage.setItem(SESSION_KEY, account.id);
+  db = defaultDB();
+  db.profile.name = name;
+  save();
+  document.body.classList.remove("auth-mode");
+  location.hash = "#/profile";
+  route();
+  toast("Signed in with Google. Set your details to get targets that fit you.");
 }
 
 function showSignUp() {
@@ -1551,7 +1685,7 @@ function viewProfile() {
 
   <section class="card card-pad mt16">
     <h2 class="h2">Account</h2>
-    <p class="small muted mt8">Signed in as <strong>${esc(account ? account.email : "")}</strong>. Your diary, targets and favourites are saved under this account in this browser only.</p>
+    <p class="small muted mt8">Signed in as <strong>${esc(account ? account.email : "")}</strong>${account && account.googleSub ? " with Google" : " with an email and password"}. Your diary, targets and favourites are saved under this account in this browser only.</p>
     <div class="pill-row mt16">
       <button class="btn" onclick="signOut()">Sign out</button>
     </div>
@@ -2454,7 +2588,7 @@ Object.assign(window, {
   deleteSleep, addExercise, deleteExercise, deleteFood, savePlan, deletePlan, saveProfile,
   exportData, resetAll, sendChat, askSuggestion, clearChat, previewPhoto, searchFoods, setCat, setSort,
   installApp, dismissInstallBanner, toggleFavourite, logFavourite, repeatMeal,
-  signIn, signUp, signOut, showSignIn, showSignUp,
+  signIn, signUp, signOut, showSignIn, showSignUp, handleGoogleCredential,
 });
 
 /* ---------- boot ---------- */

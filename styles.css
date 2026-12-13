@@ -336,3 +336,15 @@ body.auth-mode .bottomnav { display: none; }
 @media (max-width: 640px) {
   .auth-wrap { padding-top: 20px; }
 }
+
+/* ---------- continue with Google ---------- */
+
+.auth-google { min-height: 0; }
+.auth-google #google-button { display: flex; justify-content: center; }
+.auth-google #google-button:empty { display: none; }
+.auth-google #google-note { max-width: 340px; margin-left: auto; margin-right: auto; }
+.auth-or {
+  display: flex; align-items: center; gap: 12px; margin: 16px 0 4px;
+  color: var(--ink-soft); font-size: 12px; text-align: center;
+}
+.auth-or::before, .auth-or::after { content: ""; height: 1px; background: var(--line); flex: 1; }
