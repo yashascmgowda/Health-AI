@@ -1234,10 +1234,58 @@ function viewProfile() {
     </div>
   </section>
 
+  <section class="card card-pad mt16" id="install-card">
+    <h2 class="h2">Install the app</h2>
+    <p class="small muted mt8">Add Nourish to your home screen. It then opens full screen like a normal app, and your saved foods work without a connection.</p>
+    <div class="pill-row mt16"><button class="btn btn-primary" onclick="installApp()">Install Nourish</button></div>
+    <p class="tiny muted mt12" id="install-note">${installNote()}</p>
+  </section>
+
   <section class="card card-pad mt16">
     <h2 class="h2">Privacy &amp; medical disclaimer</h2>
     <p class="small muted mt8">Nourish is a personal wellness tool. Nutrition values are reference estimates; calorie burn and health scores are approximations. Nothing here is medical advice, diagnosis or treatment. For anything involving pregnancy, an eating disorder, medication, a medical condition or severe symptoms, speak with a qualified healthcare professional.</p>
   </section>`;
+}
+
+/* ---------- install as a mobile app ---------- */
+
+let installPrompt = null;
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  installPrompt = event;
+  const note = document.getElementById("install-note");
+  if (note) note.textContent = "Ready to install on this device.";
+});
+
+function isInstalled() {
+  return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+}
+
+function installNote() {
+  if (isInstalled()) return "Nourish is installed on this device.";
+  return "On iPhone or iPad: tap Share, then Add to Home Screen. On Android: open the browser menu, then Install app.";
+}
+
+function installApp() {
+  if (isInstalled()) {
+    toast("Nourish is already installed.");
+    return;
+  }
+  if (installPrompt) {
+    installPrompt.prompt();
+    installPrompt.userChoice.then((choice) => {
+      if (choice.outcome === "accepted") toast("Installing Nourish…");
+      installPrompt = null;
+    });
+    return;
+  }
+  openSheet("Install Nourish", `
+    <p class="small muted">This browser does not offer a one-tap install. Add the app by hand:</p>
+    <div class="list-row mt16"><span>📱</span><div><div class="h3">iPhone or iPad</div><p class="small muted">Open this page in Safari, tap the Share button, then tap “Add to Home Screen”.</p></div></div>
+    <div class="list-row"><span>🤖</span><div><div class="h3">Android</div><p class="small muted">Open this page in Chrome, tap the three-dot menu, then tap “Install app” or “Add to Home screen”.</p></div></div>
+    <div class="list-row"><span>💻</span><div><div class="h3">Computer</div><p class="small muted">In Chrome or Edge, look for the install icon in the address bar.</p></div></div>
+    <p class="honest mt16">Nourish is a web app. It is not in the App Store or Play Store.</p>`);
 }
 
 /* ---------- interactions ---------- */
@@ -1976,6 +2024,7 @@ Object.assign(window, {
   confirmAdd, quickWater, customWater, removeLastWater, saveWaterGoal, saveSleep, resetSleep,
   deleteSleep, addExercise, deleteExercise, deleteFood, savePlan, deletePlan, saveProfile,
   exportData, resetAll, sendChat, askSuggestion, clearChat, previewPhoto, searchFoods, setCat, setSort,
+  installApp,
 });
 
 /* ---------- boot ---------- */

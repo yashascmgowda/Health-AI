@@ -23,7 +23,7 @@
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
-html { scroll-behavior: smooth; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
 
 body {
   margin: 0;
@@ -33,6 +33,7 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   line-height: 1.55;
+  overscroll-behavior-y: none;
 }
 
 h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -0.02em; margin: 0; line-height: 1.2; }
@@ -268,6 +269,12 @@ tr:last-child td { border-bottom: 0; }
   .topbar-right .avatar { width: 34px; height: 34px; }
   .h1 { font-size: 27px; }
   .field-row { grid-template-columns: 1fr; }
+}
+
+/* Installed app: fill the screen and stay clear of the phone status bar */
+@media (display-mode: standalone) {
+  .topbar { padding-top: env(safe-area-inset-top); }
+  .toast { bottom: calc(92px + env(safe-area-inset-bottom)); }
 }
 
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }

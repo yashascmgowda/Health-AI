@@ -6,6 +6,12 @@
   <title>Nourish — AI health &amp; nutrition</title>
   <meta name="description" content="A calm, single-user health and nutrition tracker: log meals, water, movement and sleep, and see how your day adds up." />
   <meta name="theme-color" content="#f4f7f5" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Nourish" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%230f9d72'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='white' font-family='sans-serif'%3EN%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -52,5 +58,12 @@
   <div id="overlay"></div>
 
   <script src="app.js"></script>
+  <script>
+    // Offline support for the installed app. Needs https or a local server.
+    if ("serviceWorker" in navigator) {
+      const local = location.protocol === "https:" || ["localhost", "127.0.0.1"].includes(location.hostname);
+      if (local) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+    }
+  </script>
 </body>
 </html>
