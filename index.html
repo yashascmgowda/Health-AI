@@ -58,12 +58,5 @@
   <div id="overlay"></div>
 
   <script src="app.js"></script>
-  <script>
-    // Offline support for the installed app. Needs https or a local server.
-    if ("serviceWorker" in navigator) {
-      const local = location.protocol === "https:" || ["localhost", "127.0.0.1"].includes(location.hostname);
-      if (local) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
-    }
-  </script>
 </body>
 </html>

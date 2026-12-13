@@ -1251,6 +1251,32 @@ function viewProfile() {
 
 let installPrompt = null;
 
+// Offline support and updates for the installed app. Needs https or a local server.
+if ("serviceWorker" in navigator) {
+  const canUse = location.protocol === "https:" || ["localhost", "127.0.0.1"].includes(location.hostname);
+  if (canUse) {
+    window.addEventListener("load", async () => {
+      try {
+        // updateViaCache: "none" means the browser always checks sw.js itself.
+        const reg = await navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });
+        reg.update();
+      } catch {
+        // No offline support. The site still works online.
+      }
+    });
+
+    // Tell the user when new files have arrived, so old screens are not trusted.
+    let hadWorker = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadWorker) {
+        hadWorker = true;
+        return;
+      }
+      toast("App updated. Reload to see the new version.");
+    });
+  }
+}
+
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
   installPrompt = event;

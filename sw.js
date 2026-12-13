@@ -1,9 +1,10 @@
-/* Nourish service worker: makes the installed app open offline.
-   Only same-origin app files are cached. Food lookups, fonts and the
-   photo-recognition model always use the network. */
+/* Nourish service worker.
+   App files are fetched fresh from the network first, so a site change reaches
+   the phone on the next load. A saved copy is used only when the network fails,
+   so the installed app still opens offline.
+   Change CACHE_VERSION when the caching logic changes, not for normal edits. */
 
-const CACHE = "nourish-v1";
-
+const CACHE_VERSION = "nourish-v2";
 const SHELL = [
   "./",
   "./index.html",
@@ -16,21 +17,67 @@ const SHELL = [
   "./icons/apple-touch-icon.png",
 ];
 
+const NETWORK_TIMEOUT_MS = 6000;
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
-      .then(() => self.skipWaiting())
+    (async () => {
+      const cache = await caches.open(CACHE_VERSION);
+      // "no-cache" makes the browser revalidate each file, so a new worker
+      // never saves copies that the browser cache kept from before.
+      await Promise.all(
+        SHELL.map((url) => cache.add(new Request(url, { cache: "no-cache" })).catch(() => null))
+      );
+      await self.skipWaiting();
+    })()
   );
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
-      .then(() => self.clients.claim())
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter((key) => key !== CACHE_VERSION).map((key) => caches.delete(key)));
+      await self.clients.claim();
+    })()
   );
 });
+
+function withTimeout(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("network timeout")), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
+async function networkFirst(request) {
+  const cache = await caches.open(CACHE_VERSION);
+  try {
+    // "no-cache" revalidates with the server, so a changed file is seen at once.
+    const fresh = await withTimeout(fetch(request, { cache: "no-cache" }), NETWORK_TIMEOUT_MS);
+    if (fresh && fresh.ok && fresh.type === "basic") {
+      await cache.put(request, fresh.clone());
+    }
+    return fresh;
+  } catch {
+    const saved = await cache.match(request);
+    if (saved) return saved;
+    if (request.mode === "navigate") {
+      const shell = await cache.match("./index.html");
+      if (shell) return shell;
+    }
+    return Response.error();
+  }
+}
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
@@ -39,28 +86,5 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // App screens: try the network, fall back to the saved shell offline.
-  if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request)
-        .catch(() => caches.match("./index.html").then((hit) => hit || Response.error()))
-    );
-    return;
-  }
-
-  // App files: answer from cache at once, refresh the copy in the background.
-  event.respondWith(
-    caches.match(request).then((hit) => {
-      const network = fetch(request)
-        .then((response) => {
-          if (response && response.ok && response.type === "basic") {
-            const copy = response.clone();
-            caches.open(CACHE).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => hit || Response.error());
-      return hit || network;
-    })
-  );
+  event.respondWith(networkFirst(request));
 });
