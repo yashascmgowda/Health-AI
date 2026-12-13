@@ -349,3 +349,9 @@ body.auth-mode .bottomnav { display: none; }
 }
 .auth-or::before, .auth-or::after { content: ""; height: 1px; background: var(--line); flex: 1; }
 .auth-or[hidden] { display: none; }
+
+/* ---------- camera and gallery ---------- */
+
+.photo-actions { display: grid; gap: 0; }
+.photo-actions .btn { cursor: pointer; }
+.photo-input { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }

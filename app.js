@@ -1467,11 +1467,12 @@ function viewScan() {
   <section class="grid g2 mt24">
     <div class="card card-pad">
       <h2 class="h2">Photo</h2>
-      <p class="small muted">Take or choose a photo from your device</p>
+      <p class="small muted">Open the camera to take a photo, or pick one you already have</p>
       <div class="photo-drop mt16" id="photo-drop">
         <p class="h3">📷 No photo selected</p>
         <p class="small mt8">JPG, PNG or WebP · stays on this device</p>
-        <input class="mt16" type="file" accept="image/*" onchange="previewPhoto(this)" />
+        ${photoPickerHTML(false)}
+        <p class="tiny muted mt8">The camera opens on a phone or tablet that has one. On a computer, both buttons open your files.</p>
       </div>
       <div class="mt16" id="scan-actions" style="display:none">
         <button class="btn btn-primary btn-block" id="scan-run" onclick="recognisePhoto()">Recognise food</button>
@@ -2383,13 +2384,24 @@ const SCAN_CATALOG_MATCH = {
   ice_cream: "ice-cream",
 };
 
+// Two ways in: the camera, and files that are already on the device.
+function photoPickerHTML(again) {
+  return `
+    <div class="photo-actions mt16">
+      <label class="btn btn-primary btn-block" for="photo-camera">${again ? "Take another photo" : "Take a photo"}</label>
+      <input class="photo-input" id="photo-camera" type="file" accept="image/*" capture="environment" onchange="previewPhoto(this)" />
+      <label class="btn btn-block mt8" for="photo-gallery">${again ? "Choose another photo" : "Choose from gallery"}</label>
+      <input class="photo-input" id="photo-gallery" type="file" accept="image/*" onchange="previewPhoto(this)" />
+    </div>`;
+}
+
 function previewPhoto(input) {
   const file = input.files && input.files[0];
   if (!file) return;
   scanPhotoFile = file;
   const reader = new FileReader();
   reader.onload = () => {
-    $("#photo-drop").innerHTML = `<img src="${reader.result}" alt="Selected meal photo" /><p class="small mt12">${esc(file.name || "Photo selected")} · stays on this device</p><input class="mt12" type="file" accept="image/*" onchange="previewPhoto(this)" />`;
+    $("#photo-drop").innerHTML = `<img src="${reader.result}" alt="Selected meal photo" /><p class="small mt12">${esc(file.name || "Photo selected")} · stays on this device</p>${photoPickerHTML(true)}`;
     const actions = $("#scan-actions");
     if (actions) actions.style.display = "";
     const results = $("#scan-results");
