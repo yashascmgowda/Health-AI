@@ -70,6 +70,7 @@ function defaultDB() {
     diary: {},
     plans: [],
     chat: [],
+    favourites: [],
   };
 }
 
@@ -84,6 +85,7 @@ function load() {
       diary: parsed.diary || {},
       plans: Array.isArray(parsed.plans) ? parsed.plans : [],
       chat: Array.isArray(parsed.chat) ? parsed.chat : [],
+      favourites: Array.isArray(parsed.favourites) ? parsed.favourites.filter((f) => f && f.slug && f.per100) : [],
     };
   } catch {
     return defaultDB();
@@ -651,6 +653,104 @@ function recentFoods(limit) {
     .filter(Boolean);
 }
 
+/* ---------- favourites ---------- */
+
+function isFavourite(slug) {
+  return db.favourites.some((f) => f.slug === slug);
+}
+
+function favouriteFoods() {
+  return db.favourites.map((f) => BY_SLUG.get(f.slug) || EXTRA.get(f.slug) || f);
+}
+
+function toggleFavourite(slug) {
+  const food = lookupFood(slug) || db.favourites.find((f) => f.slug === slug);
+  if (!food) return;
+  if (isFavourite(slug)) {
+    db.favourites = db.favourites.filter((f) => f.slug !== slug);
+    save();
+    toast(`${food.name} removed from favourites`);
+  } else {
+    db.favourites.unshift({ ...food, savedAt: new Date().toISOString() });
+    save();
+    toast(`${food.emoji} ${food.name} saved — one tap to log next time`);
+  }
+  refreshFavouriteUI(slug);
+}
+
+function refreshFavouriteUI(slug) {
+  const btn = document.getElementById("fav-toggle");
+  if (btn) {
+    const saved = isFavourite(slug);
+    btn.innerHTML = saved ? "★ Favourite — tap to remove" : "☆ Save as favourite";
+    btn.setAttribute("aria-label", saved ? "Remove from favourites" : "Save as favourite");
+  }
+  const holder = document.getElementById("fav-holder");
+  if (holder) holder.innerHTML = favouritesSection();
+}
+
+function favouritesSection() {
+  const favs = favouriteFoods();
+  if (!favs.length) return "";
+  return `<section class="card card-pad mt16">
+    <div class="row between wrap-gap">
+      <div>
+        <h2 class="h2">Your favourites</h2>
+        <p class="small muted">One tap logs your usual serving</p>
+      </div>
+      <p class="tiny muted">${favs.length} saved</p>
+    </div>
+    <div class="mt12">
+      ${favs.map((f) => {
+        const serving = f.servings[0] || { label: "100 g", grams: 100 };
+        return `<div class="fav-row">
+          <button class="fav-main" onclick="openFood('${f.slug}')">
+            <span class="food-emoji">${f.emoji}</span>
+            <span style="min-width:0">
+              <span class="food-name">${esc(f.name)}</span>
+              <span class="food-meta" style="display:block">${esc(serving.label)} · ${fmt((f.per100.calories * serving.grams) / 100)} kcal</span>
+            </span>
+          </button>
+          <button class="btn btn-sm btn-primary" onclick="logFavourite('${f.slug}')" aria-label="Log ${esc(f.name)} to ${MEAL_LABEL[mealForNow()].toLowerCase()}">Log</button>
+        </div>`;
+      }).join("")}
+    </div>
+  </section>`;
+}
+
+function logFavourite(slug) {
+  const food = lookupFood(slug);
+  if (!food) return;
+  const serving = food.servings[0] || { label: "100 g", grams: 100 };
+  addFood(food, serving.grams, 1, serving.label, mealForNow(), dateKey());
+  refreshFavouriteUI(slug);
+}
+
+/* Log the same meal again today, from a past day. */
+function repeatMeal(date, meal) {
+  const today = dateKey();
+  if (date === today) return toast("Open a past day to repeat a meal.");
+  const source = (db.diary[date]?.food || []).filter((e) => e.meal === meal);
+  if (!source.length) return toast("That meal has no items to copy.");
+  const day = ensureDay(today);
+  let added = 0;
+  let skipped = 0;
+  for (const entry of source) {
+    const already = day.food.some(
+      (e) => e.meal === meal && e.slug === entry.slug && e.grams === entry.grams && e.serving === entry.serving
+    );
+    if (already) {
+      skipped++;
+      continue;
+    }
+    day.food.push({ ...entry, id: uid(), meal, time: timeKey() });
+    added++;
+  }
+  save();
+  if (!added) return toast("Already logged today — nothing copied.");
+  toast(`Logged ${added} item${added === 1 ? "" : "s"} in ${MEAL_LABEL[meal].toLowerCase()}${skipped ? ` · skipped ${skipped} already there` : ""}`);
+}
+
 function nudges(day, t) {
   const out = [];
   if (!day.food.length) out.push({ title: "Start with your first meal", body: "Log breakfast or scan a photo to see your calories, protein and micronutrients update instantly." });
@@ -677,7 +777,10 @@ function viewDiary() {
         <span class="small muted">${fmt(kcal)} kcal</span>
       </div>
       ${entries.length ? entries.map((e) => entryRow(e, date)).join("") : `<p class="small muted mt8">Nothing logged</p>`}
-      <button class="btn btn-sm mt8" onclick="openFoodPicker('${key}','${date}')">+ Add to ${label.toLowerCase()}</button>
+      <div class="pill-row mt8">
+        <button class="btn btn-sm" onclick="openFoodPicker('${key}','${date}')">+ Add to ${label.toLowerCase()}</button>
+        ${entries.length && !isToday ? `<button class="btn btn-sm" onclick="repeatMeal('${date}','${key}')">↺ Log again today</button>` : ""}
+      </div>
     </div>`;
   }).join("");
 
@@ -776,6 +879,8 @@ function viewFood() {
       ${[["relevance", "Relevance"], ["rating", "Rating"], ["kcal", "Low kcal"]].map(([k, label]) => `<button class="chip ${sort === k ? "active" : ""}" onclick="setSort('${k}')">${label}</button>`).join("")}
     </div>
   </section>
+
+  <div id="fav-holder">${favouritesSection()}</div>
 
   <section class="card card-pad mt16">
     <div class="row between">
@@ -1339,6 +1444,9 @@ function openFoodPicker(meal, date) {
   pendingDate = date;
   openSheet("Add to " + MEAL_LABEL[meal], `
     <input class="search" id="picker-search" type="search" placeholder="Search foods and products worldwide…" oninput="pickerSearch(this.value)" />
+    ${favouriteFoods().length ? `<p class="tiny muted mt16">Your favourites</p>
+      <div class="food-list mt8" style="grid-template-columns:1fr">${favouriteFoods().map(foodCard).join("")}</div>
+      <p class="tiny muted mt16">Reference foods</p>` : ""}
     <div class="food-list mt16" id="picker-list" style="grid-template-columns:1fr;max-height:40vh;overflow:auto">
       ${CATALOG.slice(0, 10).map((f) => foodCard(f)).join("")}
     </div>
@@ -1512,6 +1620,9 @@ function openFood(slug) {
       <div><p class="tiny muted">${esc(food.category)} · ${esc(food.dietClass.replace("_", " "))}</p><p class="stars">${"★".repeat(rating.stars)}${"☆".repeat(5 - rating.stars)} <span class="tiny muted">${rating.label} · ${rating.score}/100</span></p></div>
     </div>
     <p class="small muted mt12">${esc(food.description)}</p>
+    ${isFavourite(food.slug)
+      ? `<button class="btn btn-sm mt12" id="fav-toggle" onclick="toggleFavourite('${food.slug}')" aria-label="Remove from favourites">★ Favourite — tap to remove</button>`
+      : `<button class="btn btn-sm mt12" id="fav-toggle" onclick="toggleFavourite('${food.slug}')" aria-label="Save as favourite">☆ Save as favourite</button>`}
 
     <div class="pill-row mt12">${foodHighlights(food).map((h) => `<span class="tag ${/High in protein|fiber|Low in|Whole|Omega/.test(h) ? "good" : "warn"}">${h}</span>`).join("")}</div>
 
@@ -2050,7 +2161,7 @@ Object.assign(window, {
   confirmAdd, quickWater, customWater, removeLastWater, saveWaterGoal, saveSleep, resetSleep,
   deleteSleep, addExercise, deleteExercise, deleteFood, savePlan, deletePlan, saveProfile,
   exportData, resetAll, sendChat, askSuggestion, clearChat, previewPhoto, searchFoods, setCat, setSort,
-  installApp,
+  installApp, toggleFavourite, logFavourite, repeatMeal,
 });
 
 /* ---------- boot ---------- */
@@ -2063,6 +2174,10 @@ async function boot() {
     BY_SLUG = new Map(CATALOG.map((f) => [f.slug, f]));
   } catch {
     CATALOG = [];
+  }
+  // Saved foods must open again after a reload, even if the catalog failed.
+  for (const f of db.favourites) {
+    if (f && f.slug && !BY_SLUG.has(f.slug)) EXTRA.set(f.slug, f);
   }
   if (!location.hash) location.hash = "#/dashboard";
   route();
