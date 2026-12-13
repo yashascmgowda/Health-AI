@@ -467,6 +467,18 @@ function viewDashboard() {
   }).join("");
 
   return `
+  <section class="install-banner" id="install-banner" hidden>
+    <span class="install-banner-icon" aria-hidden="true">📲</span>
+    <div class="install-banner-body">
+      <p class="h3">Use Nourish as an app</p>
+      <p class="small muted mt8" id="install-banner-text">Install it on this phone or computer. It then opens full screen and works without a connection.</p>
+    </div>
+    <div class="install-banner-actions">
+      <button class="btn btn-primary btn-sm" id="install-banner-btn" onclick="installApp()">Install</button>
+      <button class="icon-btn" onclick="dismissInstallBanner()" aria-label="Hide the install suggestion">✕</button>
+    </div>
+  </section>
+
   <section class="mt16">
     <p class="eyebrow">${prettyDate(today)}</p>
     <h1 class="h1 mt8">${greeting()}, ${esc(db.profile.name)}</h1>
@@ -1387,6 +1399,12 @@ window.addEventListener("beforeinstallprompt", (event) => {
   installPrompt = event;
   const note = document.getElementById("install-note");
   if (note) note.textContent = "Ready to install on this device.";
+  refreshInstallBanner();
+});
+
+window.addEventListener("appinstalled", () => {
+  toast("Nourish is installed.");
+  refreshInstallBanner();
 });
 
 function isInstalled() {
@@ -1398,6 +1416,52 @@ function installNote() {
   return "On iPhone or iPad: tap Share, then Add to Home Screen. On Android: open the browser menu, then Install app.";
 }
 
+/* Suggest the app on the home page. The user does not have to open settings. */
+const INSTALL_HIDE_KEY = "nourish.install.hiddenAt";
+const INSTALL_HIDE_DAYS = 30;
+
+function isAppleMobile() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+function installBannerHidden() {
+  if (isInstalled()) return true;
+  try {
+    const at = Number(localStorage.getItem(INSTALL_HIDE_KEY) || 0);
+    return Boolean(at) && Date.now() - at < INSTALL_HIDE_DAYS * 864e5;
+  } catch {
+    return false;
+  }
+}
+
+function refreshInstallBanner() {
+  const banner = document.getElementById("install-banner");
+  if (!banner) return;
+  banner.hidden = installBannerHidden();
+  if (banner.hidden) return;
+  const button = document.getElementById("install-banner-btn");
+  if (button) button.textContent = installPrompt ? "Install" : "How to install";
+  const text = document.getElementById("install-banner-text");
+  if (text) {
+    text.textContent = installPrompt
+      ? "Add Nourish to your home screen or desktop. It then opens full screen and works without a connection."
+      : isAppleMobile()
+        ? "On iPhone or iPad: tap Share, then Add to Home Screen."
+        : "Add Nourish to your home screen or desktop. Tap below for the steps.";
+  }
+}
+
+function dismissInstallBanner() {
+  try {
+    localStorage.setItem(INSTALL_HIDE_KEY, String(Date.now()));
+  } catch {
+    // Storage may be full or blocked. The banner still hides for this visit.
+  }
+  const banner = document.getElementById("install-banner");
+  if (banner) banner.hidden = true;
+  toast(`Install suggestion hidden for ${INSTALL_HIDE_DAYS} days.`);
+}
+
 function installApp() {
   if (isInstalled()) {
     toast("Nourish is already installed.");
@@ -1406,7 +1470,11 @@ function installApp() {
   if (installPrompt) {
     installPrompt.prompt();
     installPrompt.userChoice.then((choice) => {
-      if (choice.outcome === "accepted") toast("Installing Nourish…");
+      if (choice.outcome === "accepted") {
+        toast("Installing Nourish…");
+        const banner = document.getElementById("install-banner");
+        if (banner) banner.hidden = true;
+      }
       installPrompt = null;
     });
     return;
@@ -2130,6 +2198,7 @@ function route() {
   };
   const view = map[path] || viewDashboard;
   $("#app").innerHTML = view();
+  refreshInstallBanner();
   document.querySelectorAll("[data-nav]").forEach((a) => {
     a.classList.toggle("active", a.getAttribute("data-nav") === path);
   });
@@ -2161,7 +2230,7 @@ Object.assign(window, {
   confirmAdd, quickWater, customWater, removeLastWater, saveWaterGoal, saveSleep, resetSleep,
   deleteSleep, addExercise, deleteExercise, deleteFood, savePlan, deletePlan, saveProfile,
   exportData, resetAll, sendChat, askSuggestion, clearChat, previewPhoto, searchFoods, setCat, setSort,
-  installApp, toggleFavourite, logFavourite, repeatMeal,
+  installApp, dismissInstallBanner, toggleFavourite, logFavourite, repeatMeal,
 });
 
 /* ---------- boot ---------- */

@@ -171,6 +171,39 @@ textarea { min-height: 84px; resize: vertical; }
 .tag.warn { background: #fff4e5; color: #8a5a05; }
 .tag.bad { background: var(--rose-soft); color: #a32a44; }
 
+/* Install suggestion banner (home page) */
+.install-banner {
+  display: grid; gap: 12px 14px; align-items: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "icon body" "actions actions";
+  margin-top: 16px; padding: 16px;
+  border: 1px solid #d3ece0; border-radius: 22px;
+  background: linear-gradient(135deg, #eaf9f2 0%, #f7fbf9 100%);
+  box-shadow: var(--shadow-soft);
+}
+.install-banner[hidden] { display: none; }
+.install-banner-icon {
+  grid-area: icon; width: 44px; height: 44px; border-radius: 14px;
+  display: grid; place-items: center; font-size: 22px;
+  background: #fff; border: 1px solid #d8ece2;
+}
+.install-banner-body { grid-area: body; min-width: 0; }
+.install-banner-actions {
+  grid-area: actions; display: flex; align-items: center; gap: 8px;
+  justify-content: space-between;
+}
+.install-banner-actions .btn { flex: 1; }
+.install-banner-actions .icon-btn { flex: 0 0 auto; }
+@media (min-width: 641px) {
+  .install-banner {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "icon body actions";
+    padding: 16px 18px;
+  }
+  .install-banner-actions { justify-content: flex-end; }
+  .install-banner-actions .btn { flex: 0 0 auto; }
+}
+
 /* Favourites */
 .fav-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .fav-row:last-child { border-bottom: 0; }
