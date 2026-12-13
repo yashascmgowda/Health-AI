@@ -3,7 +3,12 @@
 /* Nourish — static single-page app.
    All data is stored in this browser (localStorage). No server, no tracking. */
 
-const STORAGE_KEY = "nourish.static.v1";
+/* Accounts, sessions and data are saved in this browser only (localStorage). */
+const ACCOUNTS_KEY = "nourish.accounts.v1";
+const SESSION_KEY = "nourish.session.v1";
+const DATA_PREFIX = "nourish.data.";
+const LEGACY_KEY = "nourish.static.v1"; // the old built-in profile; deleted on load
+const MIN_PASSWORD = 8;
 
 const MEALS = [
   ["breakfast", "Breakfast", "🌅"],
@@ -47,25 +52,28 @@ const EXERCISES = {
 let CATALOG = [];
 let BY_SLUG = new Map();
 let EXTRA = new Map(); // foods found in the worldwide database during this session
-let db = load();
+let db = null; // loaded after sign-in
 
 /* ---------- storage ---------- */
 
+/* A new account starts with no personal details. The values below are neutral
+   starting points, and the profile page asks the user to replace them. */
 function defaultDB() {
   return {
     profile: {
-      name: "Yashas",
-      age: 28,
-      gender: "male",
-      heightCm: 175,
-      weightKg: 72,
+      name: "",
+      age: 30,
+      gender: "other",
+      heightCm: 170,
+      weightKg: 70,
       targetWeightKg: 70,
-      activityLevel: "moderate",
-      fitnessGoal: "lose",
+      activityLevel: "light",
+      fitnessGoal: "maintain",
       dietPreference: "none",
       wakeTime: "07:00",
       sleepTime: "23:00",
-      waterGoalMl: 2550,
+      waterGoalMl: 0,
+      completedAt: null,
     },
     diary: {},
     plans: [],
@@ -74,9 +82,9 @@ function defaultDB() {
   };
 }
 
-function load() {
+function load(accountId) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(DATA_PREFIX + accountId + ".v1");
     if (!raw) return defaultDB();
     const parsed = JSON.parse(raw);
     const base = defaultDB();
@@ -93,11 +101,208 @@ function load() {
 }
 
 function save() {
+  const id = currentAccountId();
+  if (!id) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    localStorage.setItem(DATA_PREFIX + id + ".v1", JSON.stringify(db));
   } catch {
     toast("Could not save — this browser's storage may be full.");
   }
+}
+
+/* ---------- accounts, saved in this browser only ---------- */
+
+function readAccounts() {
+  try {
+    const raw = localStorage.getItem(ACCOUNTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed && parsed.accounts) ? parsed.accounts : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeAccounts(accounts) {
+  localStorage.setItem(ACCOUNTS_KEY, JSON.stringify({ accounts }));
+}
+
+function currentAccountId() {
+  try {
+    return localStorage.getItem(SESSION_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function currentAccount() {
+  const id = currentAccountId();
+  if (!id) return null;
+  return readAccounts().find((a) => a.id === id) || null;
+}
+
+function randomSalt() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Only used when the browser hides Web Crypto (for example on a file:// page).
+function fallbackHash(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  let out = "";
+  for (let i = 0; i < 8; i++) {
+    h ^= i;
+    h = Math.imul(h, 16777619);
+    out += (h >>> 0).toString(16).padStart(8, "0");
+  }
+  return out;
+}
+
+async function hashPassword(password, salt) {
+  if (!(window.crypto && crypto.subtle)) return fallbackHash(salt + "|" + password);
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+    const bits = await crypto.subtle.deriveBits(
+      { name: "PBKDF2", salt: enc.encode(salt), iterations: 150000, hash: "SHA-256" },
+      key,
+      256
+    );
+    return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return fallbackHash(salt + "|" + password);
+  }
+}
+
+// The old version of the app shipped with one filled-in profile. Remove it once and for good.
+function removeLegacyData() {
+  try {
+    localStorage.removeItem(LEGACY_KEY);
+  } catch {
+    // Storage may be blocked. Nothing else can be done.
+  }
+}
+
+/* ---------- sign in and create account screens ---------- */
+
+let authMode = "signin";
+
+function authMessage(text) {
+  const node = document.getElementById("auth-message");
+  if (node) node.textContent = text;
+}
+
+function renderAuth(mode) {
+  if (mode) authMode = mode;
+  document.body.classList.add("auth-mode");
+  closeSheet();
+  const signup = authMode === "signup";
+  $("#app").innerHTML = `
+  <section class="auth-wrap">
+    <div class="card card-pad auth-card">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">N</span><span>Nourish</span></div>
+      <h1 class="h1 mt24">${signup ? "Create your account" : "Sign in"}</h1>
+      <p class="muted mt8">${signup
+        ? "Your account keeps your own diary, targets and favourites separate from other people who use this browser."
+        : "Sign in to open your own diary, targets and favourites."}</p>
+      <form class="mt16" onsubmit="${signup ? "signUp" : "signIn"}(event)" novalidate>
+        ${signup ? `<label class="field" for="auth-name">Name</label>
+        <input id="auth-name" autocomplete="name" maxlength="60" />` : ""}
+        <label class="field" for="auth-email">Email</label>
+        <input id="auth-email" type="email" autocomplete="username" />
+        <label class="field" for="auth-password">Password</label>
+        <input id="auth-password" type="password" autocomplete="${signup ? "new-password" : "current-password"}" />
+        ${signup ? `<label class="field" for="auth-confirm">Repeat password</label>
+        <input id="auth-confirm" type="password" autocomplete="new-password" />
+        <p class="tiny muted mt8">Use at least ${MIN_PASSWORD} characters. Do not reuse a password from another site.</p>` : ""}
+        <button class="btn btn-primary btn-block mt16" type="submit">${signup ? "Create account" : "Sign in"}</button>
+        <p class="small mt12" id="auth-message" role="alert"></p>
+      </form>
+      <p class="small mt16">${signup ? "Already have an account?" : "New here?"}
+        <button class="link-btn" onclick="${signup ? "showSignIn()" : "showSignUp()"}">${signup ? "Sign in" : "Create an account"}</button>
+      </p>
+      <p class="tiny muted mt16">Accounts are saved in this browser only. There is no server, so anyone who can use this browser's saved data can still read it. Do not keep sensitive information here.</p>
+    </div>
+  </section>`;
+  $("#avatar").textContent = "?";
+  document.title = signup ? "Nourish — Create account" : "Nourish — Sign in";
+  window.scrollTo({ top: 0 });
+  const first = signup ? $("#auth-name") : $("#auth-email");
+  if (first) first.focus();
+}
+
+function showSignUp() {
+  renderAuth("signup");
+}
+
+function showSignIn() {
+  renderAuth("signin");
+}
+
+async function signUp(event) {
+  event.preventDefault();
+  const name = ($("#auth-name").value || "").trim();
+  const email = ($("#auth-email").value || "").trim().toLowerCase();
+  const password = $("#auth-password").value;
+  const confirm = $("#auth-confirm").value;
+  if (!name) return authMessage("Enter your name.");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return authMessage("Enter a valid email address.");
+  if (password.length < MIN_PASSWORD) return authMessage(`Use at least ${MIN_PASSWORD} characters for the password.`);
+  if (password !== confirm) return authMessage("The two passwords do not match.");
+  const accounts = readAccounts();
+  if (accounts.some((a) => a.email === email)) {
+    return authMessage("This browser already has an account with that email. Sign in instead.");
+  }
+  const salt = randomSalt();
+  const hash = await hashPassword(password, salt);
+  const account = { id: uid(), name, email, salt, hash, createdAt: new Date().toISOString() };
+  accounts.push(account);
+  try {
+    writeAccounts(accounts);
+  } catch {
+    return authMessage("This browser could not save the account. Check that storage is allowed.");
+  }
+  localStorage.setItem(SESSION_KEY, account.id);
+  db = defaultDB();
+  db.profile.name = name;
+  save();
+  document.body.classList.remove("auth-mode");
+  location.hash = "#/profile";
+  route();
+  toast("Account created. Set your details to get targets that fit you.");
+}
+
+async function signIn(event) {
+  event.preventDefault();
+  const email = ($("#auth-email").value || "").trim().toLowerCase();
+  const password = $("#auth-password").value;
+  const account = readAccounts().find((a) => a.email === email);
+  if (!account) return authMessage("No account with that email in this browser. Create one first.");
+  const hash = await hashPassword(password, account.salt);
+  if (hash !== account.hash) return authMessage("That password is not correct.");
+  localStorage.setItem(SESSION_KEY, account.id);
+  db = load(account.id);
+  document.body.classList.remove("auth-mode");
+  if (!location.hash) location.hash = "#/dashboard";
+  route();
+  toast(`Welcome back, ${account.name}`);
+}
+
+function signOut() {
+  if (!confirm("Sign out? Your saved data stays in this browser and comes back when you sign in again.")) return;
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Nothing else can be done.
+  }
+  db = null;
+  if (location.hash !== "#/dashboard") location.hash = "#/dashboard";
+  renderAuth("signin");
+  toast("Signed out");
 }
 
 /* ---------- helpers ---------- */
@@ -481,7 +686,7 @@ function viewDashboard() {
 
   <section class="mt16">
     <p class="eyebrow">${prettyDate(today)}</p>
-    <h1 class="h1 mt8">${greeting()}, ${esc(db.profile.name)}</h1>
+    <h1 class="h1 mt8">${greeting()}, ${esc(db.profile.name || "there")}</h1>
     <p class="muted mt8">Here's your health snapshot for today.</p>
   </section>
 
@@ -1298,6 +1503,7 @@ function viewExercise() {
 
 function viewProfile() {
   const p = db.profile;
+  const account = currentAccount();
   const t = computeTargets(p);
   const option = (value, current, label) => `<option value="${value}" ${value === current ? "selected" : ""}>${label}</option>`;
   return `
@@ -1331,6 +1537,7 @@ function viewProfile() {
       <button class="btn btn-primary" onclick="saveProfile()">Save changes</button>
       <span class="small muted">Targets update instantly</span>
     </div>
+    ${p.completedAt ? "" : `<div class="honest mt16">These are starting values, not your details. Change your age, height and weight, then press Save changes, so your targets fit you.</div>`}
   </section>
 
   <section class="card card-pad mt24">
@@ -1343,11 +1550,19 @@ function viewProfile() {
   </section>
 
   <section class="card card-pad mt16">
+    <h2 class="h2">Account</h2>
+    <p class="small muted mt8">Signed in as <strong>${esc(account ? account.email : "")}</strong>. Your diary, targets and favourites are saved under this account in this browser only.</p>
+    <div class="pill-row mt16">
+      <button class="btn" onclick="signOut()">Sign out</button>
+    </div>
+  </section>
+
+  <section class="card card-pad mt16">
     <h2 class="h2">Your data</h2>
-    <p class="small muted mt8">Everything you log is stored in this browser only. Nothing is uploaded, and there is no account.</p>
+    <p class="small muted mt8">This account's data is stored in this browser only. Nothing is uploaded.</p>
     <div class="pill-row mt16">
       <button class="btn" onclick="exportData()">Export JSON</button>
-      <button class="btn btn-danger" onclick="resetAll()">Delete all data</button>
+      <button class="btn btn-danger" onclick="resetAll()">Delete this account's data</button>
     </div>
   </section>
 
@@ -1909,9 +2124,9 @@ function deletePlan(id) {
 function saveProfile() {
   const p = db.profile;
   p.name = ($("#profile-name").value || "Friend").slice(0, 60);
-  p.age = clamp(num($("#profile-age").value, 28), 13, 100);
-  p.heightCm = clamp(num($("#profile-height").value, 175), 120, 230);
-  p.weightKg = clamp(num($("#profile-weight").value, 72), 30, 250);
+  p.age = clamp(num($("#profile-age").value, p.age), 13, 100);
+  p.heightCm = clamp(num($("#profile-height").value, p.heightCm), 120, 230);
+  p.weightKg = clamp(num($("#profile-weight").value, p.weightKg), 30, 250);
   p.targetWeightKg = clamp(num($("#profile-target").value, p.weightKg), 30, 250);
   p.gender = $("#profile-gender").value;
   p.activityLevel = $("#profile-activity").value;
@@ -1919,6 +2134,7 @@ function saveProfile() {
   p.dietPreference = $("#profile-diet").value;
   p.wakeTime = $("#profile-wake").value || "07:00";
   p.sleepTime = $("#profile-sleep").value || "23:00";
+  p.completedAt = new Date().toISOString();
   save();
   toast("Profile saved");
   render();
@@ -1936,10 +2152,13 @@ function exportData() {
 }
 
 function resetAll() {
-  if (!confirm("Delete all Nourish data stored in this browser? This cannot be undone.")) return;
+  if (!confirm("Delete this account's data from this browser? Your sign-in stays, but the diary, plans, chat and favourites are removed. This cannot be undone.")) return;
+  const account = currentAccount();
   db = defaultDB();
+  if (account) db.profile.name = account.name;
+  db.profile.completedAt = account ? new Date().toISOString() : null;
   save();
-  toast("All data deleted");
+  toast("This account's data deleted");
   render();
 }
 
@@ -2181,6 +2400,10 @@ function setSort(sort) {
 }
 
 function route() {
+  if (!currentAccount()) {
+    renderAuth();
+    return;
+  }
   const hash = location.hash || "#/dashboard";
   const path = hash.slice(2).split("?")[0] || "dashboard";
   const map = {
@@ -2202,7 +2425,7 @@ function route() {
   document.querySelectorAll("[data-nav]").forEach((a) => {
     a.classList.toggle("active", a.getAttribute("data-nav") === path);
   });
-  $("#avatar").textContent = (db.profile.name || "Y").trim().charAt(0).toUpperCase() || "Y";
+  $("#avatar").textContent = (db.profile.name || "U").trim().charAt(0).toUpperCase() || "U";
   document.title = `Nourish — ${path === "dashboard" ? "Home" : path.charAt(0).toUpperCase() + path.slice(1)}`;
   if (path === "food" && queryGet("q")) searchFoods(queryGet("q"));
   window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
@@ -2231,11 +2454,13 @@ Object.assign(window, {
   deleteSleep, addExercise, deleteExercise, deleteFood, savePlan, deletePlan, saveProfile,
   exportData, resetAll, sendChat, askSuggestion, clearChat, previewPhoto, searchFoods, setCat, setSort,
   installApp, dismissInstallBanner, toggleFavourite, logFavourite, repeatMeal,
+  signIn, signUp, signOut, showSignIn, showSignUp,
 });
 
 /* ---------- boot ---------- */
 
 async function boot() {
+  removeLegacyData();
   try {
     const res = await fetch("foods.json");
     const data = await res.json();
@@ -2244,6 +2469,12 @@ async function boot() {
   } catch {
     CATALOG = [];
   }
+  const account = currentAccount();
+  if (!account) {
+    renderAuth("signin");
+    return;
+  }
+  db = load(account.id);
   // Saved foods must open again after a reload, even if the catalog failed.
   for (const f of db.favourites) {
     if (f && f.slug && !BY_SLUG.has(f.slug)) EXTRA.set(f.slug, f);

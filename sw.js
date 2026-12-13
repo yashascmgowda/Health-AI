@@ -4,7 +4,7 @@
    so the installed app still opens offline.
    Change CACHE_VERSION when the caching logic changes, not for normal edits. */
 
-const CACHE_VERSION = "nourish-v2";
+const CACHE_VERSION = "nourish-v3";
 const SHELL = [
   "./",
   "./index.html",
