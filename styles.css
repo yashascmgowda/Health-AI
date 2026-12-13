@@ -348,3 +348,4 @@ body.auth-mode .bottomnav { display: none; }
   color: var(--ink-soft); font-size: 12px; text-align: center;
 }
 .auth-or::before, .auth-or::after { content: ""; height: 1px; background: var(--line); flex: 1; }
+.auth-or[hidden] { display: none; }

@@ -219,7 +219,7 @@ function renderAuth(mode) {
         ${signup ? `<label class="field" for="auth-name">Name</label>
         <input id="auth-name" autocomplete="name" maxlength="60" />` : ""}
         <label class="field" for="auth-email">Email</label>
-        <input id="auth-email" type="email" autocomplete="username" />
+        <input id="auth-email" type="email" autocomplete="username" placeholder="you@gmail.com" />
         <label class="field" for="auth-password">Password</label>
         <input id="auth-password" type="password" autocomplete="${signup ? "new-password" : "current-password"}" />
         ${signup ? `<label class="field" for="auth-confirm">Repeat password</label>
@@ -279,7 +279,7 @@ async function initGoogleButton() {
   const holder = document.getElementById("google-button");
   if (!holder) return;
   if (!GOOGLE_CLIENT_ID || /YOUR_CLIENT_ID/i.test(GOOGLE_CLIENT_ID)) {
-    googleNotReady("Google sign-in is not set up on this site yet. Use email and password below.");
+    googleNotReady("You can use your Gmail address with a password below. The Google sign-in button is not set up on this site yet.");
     return;
   }
   try {
