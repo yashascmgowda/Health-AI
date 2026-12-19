@@ -350,6 +350,11 @@ body.auth-mode .bottomnav { display: none; }
 .auth-or::before, .auth-or::after { content: ""; height: 1px; background: var(--line); flex: 1; }
 .auth-or[hidden] { display: none; }
 
+/* ---------- get the mobile app (sign in screen) ---------- */
+
+.auth-app .btn { width: 100%; }
+.auth-app p { text-align: center; }
+
 /* ---------- camera and gallery ---------- */
 
 .photo-actions { display: grid; gap: 0; }

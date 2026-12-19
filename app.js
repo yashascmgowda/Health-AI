@@ -231,6 +231,10 @@ function renderAuth(mode) {
       <p class="small mt16">${signup ? "Already have an account?" : "New here?"}
         <button class="link-btn" onclick="${signup ? "showSignIn()" : "showSignUp()"}">${signup ? "Sign in" : "Create an account"}</button>
       </p>
+      ${isInstalled() ? "" : `<div class="auth-app mt16">
+        <button class="btn btn-block" type="button" onclick="installApp()">📱 Get the mobile app</button>
+        <p class="tiny muted mt8">Adds Nourish to your phone's home screen. It then opens full screen and works without a connection. It is a web app, not in the App Store or Play Store.</p>
+      </div>`}
       <p class="tiny muted mt16">Accounts are saved in this browser only. There is no server, so anyone who can use this browser's saved data can still read it. Do not keep sensitive information here.</p>
     </div>
   </section>`;
